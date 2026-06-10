@@ -1,0 +1,264 @@
+{
+  "VERSION": "1.2",
+  "SOURCE_STANDARDS": [
+    "DJI Enterprise Maintenance Guide",
+    "ArduPilot Vibe API Standards",
+    "ISO 21940-11",
+    "CAAC-AC-21-AA",
+    "ArduPilot Pre-Arm Safety Checks",
+    "ArduPilot Diagnosing Problems Using Logs"
+  ],
+  "DECISION_GUIDELINE": {
+    "CONFIDENCE_SCORE": {
+      "High (>85)": "多个独立传感器（如振动+温度）同时指向同一故障特征。",
+      "Medium (60-85)": "数值达到阈值，但历史记录无相似模式或环境因素存在干扰。",
+      "Low (<60)": "单次瞬时告警，且无上下文支撑，建议人工介入复核。"
+    }
+  },
+  "DIAGNOSTIC_CATEGORIES": {
+    "BATTERY": {
+      "rules": [
+        {
+          "id": "BATT_001",
+          "name": "电池自然老化判定",
+          "condition": "(cycles > 200 AND DHI < 75) OR (cycles > 500)",
+          "category": "WEAR",
+          "expert_logic": "根据锂聚合电池化学特性，200次循环后活性物质衰减显著。DHI（退化健康指数）低于75%且伴随高循环数时，判定为正常的化学老化，建议逐步退役。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "BATT_002",
+          "name": "低温环境性能衰减",
+          "condition": "battery_temp < 5 AND voltage_drop_rate > HIGH",
+          "category": "ENVIRONMENT",
+          "expert_logic": "在5℃以下环境，电解质粘度增大，内阻急剧上升。即使是新电池也会出现电压跌落告警，应建议开启电池自加热或环境预热，而非更换硬件。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "BATT_003",
+          "name": "电芯一致性缺陷",
+          "condition": "voltage_deviation > 0.1 AND cycles < 50",
+          "category": "DEFECT",
+          "expert_logic": "新电池（<50次循环）若出现单体压差超过0.1V，通常是出厂电芯配组缺陷。这可能导致飞行中突然断电，风险极高。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "BATT_004",
+          "name": "电压跌落异常",
+          "condition": "voltage < nominal * 0.85 AND current > 5",
+          "category": "WEAR",
+          "expert_logic": "在正常负载电流下（>5A）电池电压低于额定值85%，说明电芯内阻已显著增大。这是电池化学老化进入末期的典型信号，内阻增大会导致发热加剧、续航锐减。应尽快更换，飞行中可能触发低电压保护迫降。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "BATT_005",
+          "name": "充电管理故障",
+          "condition": "cycles < 100 AND DHI < 60",
+          "category": "DEFECT",
+          "expert_logic": "低循环次数（<100次）但DHI异常偏低（<60%），通常不是正常老化而是充电管理不当导致的。可能原因：长期满电存储、使用非标充电器、充电温度超限。需检查充电记录和设备充电参数配置。",
+          "urgency": "THIS_MONTH"
+        }
+      ]
+    },
+    "PROPULSION": {
+      "rules": [
+        {
+          "id": "MTR_001",
+          "name": "轴承磨损/机械疲劳",
+          "condition": "vibration_g > 3.0 AND vibration_g < 6.0",
+          "category": "WEAR",
+          "expert_logic": "根据ISO 21940标准，工业电机振动G值超过3.0代表平衡度下降至G6.3以下。通常由电机轴承干涸或滚珠磨损引起，会导致能效下降和发热。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "MTR_002",
+          "name": "动力系统过载",
+          "condition": "current > 15 AND rpm_efficiency < 85%",
+          "category": "OVERUSE",
+          "expert_logic": "如果电机电流处于额定高位（>15A）但转速反馈不足，且环境中 windSpeed > 10m/s，说明设备正在逆风超负荷工作，可能超出动力系统安全余量。",
+          "urgency": "ROUTINE"
+        },
+        {
+          "id": "MTR_003",
+          "name": "物理结构破损",
+          "condition": "vibration_g > 6.0 OR clipping_count > 0",
+          "category": "DEFECT",
+          "expert_logic": "极高的G值震动（>6.0G）通常意味着桨叶缺损、严重的电机轴弯曲或机臂紧固件松动。这会触发飞控IMU噪声拦截，极大可能导致EKF失效。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "MTR_004",
+          "name": "桨叶气动不平衡",
+          "condition": "vibration_diff_between_motors > 2.0 AND rpm_diff < 200",
+          "category": "CALIBRATION",
+          "expert_logic": "各电机转速相近但振动差异显著（>2.0G），一般是桨叶问题而非电机问题。常见原因：桨叶安装不当、桨叶变形或破损、桨叶型号不匹配。需检查桨叶安装状态和物理完整性，必要时更换配对桨叶。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "MTR_005",
+          "name": "电机轴承电蚀",
+          "condition": "motor_temp_rise_rate > 5 AND vibration_g > 2.0 AND vibration_g < 4.0",
+          "category": "WEAR",
+          "expert_logic": "电机温度快速升高（>5℃/min）伴随中等程度振动（2.0-4.0G），是轴承电蚀的典型特征。电蚀由PWM驱动产生的轴电流引起，会导致轴承滚道出现搓板纹，无法通过润滑修复，必须更换轴承或电机。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "SIGNAL_POSITIONING": {
+      "rules": [
+        {
+          "id": "LINK_001",
+          "name": "环境电磁干扰",
+          "condition": "rssi > -70 AND snr < 15",
+          "category": "ENVIRONMENT",
+          "expert_logic": "RSSI表现良好（>-70dBm）但SNR极低（<15dB），说明空间存在同频干扰源（如高压线、通信塔）。建议更换信道或调整作业高度。",
+          "urgency": "ROUTINE"
+        },
+        {
+          "id": "GPS_001",
+          "name": "多路径效应/遮挡",
+          "condition": "satellites >= 15 AND hdop > 1.2",
+          "category": "ENVIRONMENT",
+          "expert_logic": "虽然可见卫星数量充足，但HDOP精度因子过高，说明卫星几何分布差，通常是由高大建筑物反射（多路径效应）引起的。此时RTK无法实现Fix。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "IMU_GYRO": {
+      "rules": [
+        {
+          "id": "IMU_001",
+          "name": "陀螺仪偏置漂移",
+          "condition": "gyro_bias > 0.15 AND flight_hours > 200",
+          "category": "WEAR",
+          "expert_logic": "陀螺仪偏置超过0.15rad/s且累计飞行超过200小时，表明MEMS陀螺仪存在老化漂移。偏置漂移会导致飞控姿态估计误差累积，表现为悬停时缓慢自旋或水平漂移。需重新进行IMU校准或更换IMU模块。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "IMU_002",
+          "name": "IMU振动饱和",
+          "condition": "vibration_g > 6.0 AND acc_clipping > 0",
+          "category": "DEFECT",
+          "expert_logic": "加速度计出现clipping（削波）且振动超过6.0G，说明IMU已经饱和。饱和后的加速度数据不可信，飞控将无法正确估计姿态。这通常由严重结构损坏或共振引起，会导致EKF异常乃至飞控崩溃。需立即停飞检查。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "IMU_003",
+          "name": "加速度计零偏异常",
+          "condition": "accel_bias_change > 0.5 AND prev_flight_bias IS KNOWN",
+          "category": "CALIBRATION",
+          "expert_logic": "加速度计零偏相比上次飞行变化超过0.5m/s²，可能是IMU经历了物理冲击（如重着陆）或温度剧烈变化。零偏变化会导致高度估计和水平位置估计产生固定偏差。需在稳定温度环境下重新进行6面校准。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "COMPASS": {
+      "rules": [
+        {
+          "id": "CMP_001",
+          "name": "罗盘磁干扰",
+          "condition": "mag_field_strength > local_nominal * 1.5 OR mag_field_strength < local_nominal * 0.5",
+          "category": "ENVIRONMENT",
+          "expert_logic": "磁力计读数偏离当地标称磁场强度50%以上，说明存在外部磁干扰源（钢结构建筑、地下金属管道、大电流电缆）。磁干扰会导致偏航角估计错误，严重时触发EKF罗盘拒止（EKF compass rejection），飞行器进入姿态模式丢失GPS导航能力。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "CMP_002",
+          "name": "罗盘校准失效",
+          "condition": "compass_offsets > 600 OR compass_scaling > 1.5",
+          "category": "CALIBRATION",
+          "expert_logic": "罗盘校准参数（offset>600或scale>1.5）表明校准质量差或校准后环境变化。常见原因：校准操作不规范（未完成完整3轴旋转）、校准后更换了机载设备（电机产生磁场变化）、或安装位置磁性元件干扰。需在飞行场地重新进行规范罗盘校准。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "ESC_POWER": {
+      "rules": [
+        {
+          "id": "ESC_001",
+          "name": "ESC过温保护",
+          "condition": "esc_temp > 110",
+          "category": "OVERUSE",
+          "expert_logic": "电调温度超过110℃接近保护阈值（通常120-130℃），电调会主动降低输出功率以防止烧毁。高溫通常由以下原因导致：高负载长时间运行、散热通风不良、电调MOSFET老化导致导通电阻增大。需检查散热设计和飞行工况。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "ESC_002",
+          "name": "电调失步",
+          "condition": "rpm_command_mismatch > 20% AND vibration_g < 3.0",
+          "category": "DEFECT",
+          "expert_logic": "飞控指令转速与实际转速偏差超过20%且振动在正常范围（<3.0G），排除机械阻碍可能，判断为电调失步（ESC desync）。失步原因包括：PWM频率不匹配、DShot协议版本不兼容、电调BEC输出电压不稳定。需检查BLHeli参数配置和协议版本一致性。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "ESC_003",
+          "name": "电源纹波异常",
+          "condition": "vcc_ripple > 0.15 AND throttle > 30",
+          "category": "DEFECT",
+          "expert_logic": "飞控供电电压纹波超过0.15V且油门>30%，属于电源质量异常。大纹波会导致飞控MCU工作不稳定、传感器采样误差增大、甚至触发BOD（Brown-Out Detection）复位。常见原因：电源模块电容老化、BEC输出电感损坏、焊接点虚焊。检查CURRENT.VCC波形。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "BAROMETER": {
+      "rules": [
+        {
+          "id": "BAR_001",
+          "name": "气压计漂移",
+          "condition": "altitude_drift_rate > 0.5 AND windSpeed < 5",
+          "category": "CALIBRATION",
+          "expert_logic": "在风速正常（<5m/s）情况下高度估计漂移超过0.5m/s，排除风压干扰，判断气压计存在漂移。原因：气压计芯片温度变化、海绵覆盖层老化或脱落（失去防风保护）、气压计进灰尘。需检查气压计海绵状态并进行温度补偿校准。",
+          "urgency": "THIS_WEEK"
+        },
+        {
+          "id": "BAR_002",
+          "name": "气压计受气流干扰",
+          "condition": "altitude_fluctuation > 2.0 AND airspeed_change > 3",
+          "category": "ENVIRONMENT",
+          "expert_logic": "高度读数波动超过2m且伴随空速突变>3m/s，说明气压计受到气流直接冲击。通常是因为气压计海绵防风罩脱落或破损，导致飞行气流（prop wash）直接作用于气压传感器。需更换或加固气压计海绵覆盖层。",
+          "urgency": "THIS_MONTH"
+        }
+      ]
+    },
+    "FIRMWARE": {
+      "rules": [
+        {
+          "id": "FW_001",
+          "name": "EKF滤波器发散",
+          "condition": "ekf_innovations_ratio > 0.3 AND gps_fix_type >= 2",
+          "category": "FIRMWARE",
+          "expert_logic": "EKF创新值（innovations）比率超过0.3且GPS为2D/3D Fix，表明滤波器状态估计与实际测量存在系统性偏差。常见触发条件：IMU数据异常导致预测失败、GPS速度跳变超出滤波器协方差范围、EKF参数（EKF_IMU_GATE/EKF_GPS_TYPE）配置不当。需检查EKF日志（XKF1-4消息）确定具体发散的传感器通道。",
+          "urgency": "IMMEDIATE"
+        },
+        {
+          "id": "FW_002",
+          "name": "固件版本不兼容",
+          "condition": "firmware_mismatch_flag == TRUE OR param_load_fail > 0",
+          "category": "FIRMWARE",
+          "expert_logic": "固件与参数文件版本不匹配或参数加载失败（param_load_fail>0），说明设备可能在固件升级后未进行参数重置或迁移。不同大版本固件（如4.2→4.5）的参数结构可能不兼容。需在升级后执行'Reset to Default'并手动重新配置，不得直接导入旧版参数文件。",
+          "urgency": "THIS_WEEK"
+        }
+      ]
+    },
+    "THERMAL": {
+      "rules": [
+        {
+          "id": "THR_001",
+          "name": "电调过热",
+          "condition": "esc_temp > 90 AND esc_temp < 110",
+          "category": "OVERUSE",
+          "expert_logic": "电调温度在90-110℃之间，虽未触发保护但已属异常高温。长期在此温度运行会加速MOSFET老化和PCB焊点氧化。应检查：螺旋桨尺寸是否超规（大桨配小电机→电流增大）、电机轴承磨损导致的额外负载、电调散热片安装接触面。",
+          "urgency": "THIS_MONTH"
+        },
+        {
+          "id": "THR_002",
+          "name": "飞控芯片过温",
+          "condition": "fc_temp > 85",
+          "category": "ENVIRONMENT",
+          "expert_logic": "飞控主芯片温度超过85℃，接近大多数工业级MCU的工作温度上限（85-105℃）。高温会导致芯片降频保护、传感器采样精度下降、甚至随机性内存错误。常见原因：阳光直射导致密封机身积热、散热设计不足、环境温度过高。需改善散热并避免高温时段作业。",
+          "urgency": "IMMEDIATE"
+        }
+      ]
+    }
+  }
+}

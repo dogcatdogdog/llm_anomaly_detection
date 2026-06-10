@@ -1,0 +1,477 @@
+1.2 规则管理（前端录入与管理） 
+1.2.1 功能定位 
+用户通过 PHM 页面直接配置、编辑、启用/禁用规则。规则保存在数据库中，规则引擎运行时从缓存中
+加载，缓存在规则变更时自动失效刷新。
+1.2.2 规则数据模型 
+PHM规则 {
+// 基础标识
+ruleId:       
+ruleName:     
+ruleCode:     
+规则唯一ID（系统生成）
+规则名称         
+示例: "电池低电量告警"
+规则编码（唯一） 示例: "BATTERY_LOW"
+description:  规则描述         
+用于前端列表说明
+// 适用范围
+targetScope: {
+deviceTypes: 适用设备型号列表（空=全部） 示例: ["Mavic3E"]
+deviceIds:   
+指定设备ID列表（空=全部）
+component:   
+}
+// 规则分类
+category:     
+监测组件        
+// 触发条件（前端表达式编辑器产出）
+condition: {
+expression:   
+'FLYING'"
+metrics:      
+timeWindow:   
+threshold:    
+阈值数值      
+枚举: BATTERY/MOTOR/GIMBAL/LINK/GPS
+规则类型 枚举:
+THRESHOLD  — 阈值类（单指标与固定值比较）
+TREND      
+— 趋势类（滑动窗口内变化率）
+COMBINATION— 组合类（多指标逻辑组合）
+SEQUENCE   
+— 时序类（事件时序关系）
+条件表达式   示例: "battery.level < 20 AND flight.status == 
+涉及指标列表 示例: ["battery.level","flight.status"]
+时间窗口(秒) 趋势类规则必填，其余可空
+前端滑块/输入框产出
+operator:     
+}
+// 告警输出配置
+output: {
+severity:            
+anomalyType:         
+比较运算符   枚举: LT/GT/LTE/GTE/EQ/NEQ
+严重程度 枚举: INFO/WARNING/CRITICAL/EMERGENCY
+异常类型描述（供大模型识别上下文）
+needLLMDiagnosis:    
+是否触发大模型诊断 boolean
+autoCreateWorkorder: 诊断完成后是否自动创建工单 boolean
+workorderPriority:   
+工单优先级 枚举: LOW/MEDIUM/HIGH/URGENT
+cooldownSeconds:     
+}
+触发冷却时间(秒) 防重复触发
+// 执行控制
+priority: 规则优先级（1-100）
+enabled:  启用状态 boolean
+version:  版本号（每次编辑自增）
+// 系统字段
+createdBy:    
+创建人
+createdTime:  创建时间
+updatedTime:  最后修改时间
+}
+1.2.3 规则分类与触发逻辑 
+阈值类（THRESHOLD） — 最常用，适合单指标监控：
+触发判断:
+取遥测帧中指定字段值
+与 condition.threshold 按 condition.operator 比较
+满足条件 → 触发
+前端配置项:
+• 监测指标下拉框（从遥测字段列表选择）
+• 比较运算符下拉框（< / > / <= / >= / = / ≠）
+• 阈值数值输入框（支持小数）
+• 冷却时间滑块
+内置示例规则:
+• battery.level < 20           
+• link.rssi < -85              
+• telemetry.altitude > 500     
+• gps.satelliteCount < 6       
+→ 低电量告警
+→ 链路信号弱告警
+→ 飞行高度超限
+→ GPS信号不足
+趋势类（TREND） — 基于滑动窗口，适合检测渐变故障：
+触发判断:
+维护设备滑动窗口缓冲（Redis List，长度 = timeWindow/采样间隔）
+窗口满时计算变化率: (最新值 - 窗口首值) / 窗口首值 × 100%
+超过 threshold 定义的变化率阈值 → 触发
+前端配置项:
+• 监测指标下拉框
+• 时间窗口输入框（秒）
+• 变化率阈值输入框（%）
+• 变化方向（上升/下降/任意）
+内置示例规则:
+• battery.level 10分钟下降超25%  → 电池异常放电
+• motor.current 5分钟上升超30%  → 电机负载异常
+组合类（COMBINATION） — 多条件与/或逻辑，减少误报：
+触发判断:
+各子条件独立评估
+按 AND/OR 逻辑合并结果
+最终结果为 true → 触发
+前端配置项:
+• 子条件编辑列表（可增删）
+• 每条子条件：指标 + 运算符 + 阈值
+• 子条件间逻辑：AND / OR 切换
+内置示例规则:
+• motor.vibration > 0.8g AND motor.current > 12A AND speed < 5m/s
+→ 排除正常飞行颠簸，精准识别机械振动
+时序类（SEQUENCE） — 事件时序关系，适合超时检测：
+触发判断:
+设备状态机记录事件A触发时间（Redis Hash）
+后续数据帧检查事件B是否在超时前发生
+超时未发生 → 触发
+前端配置项:
+• 前置事件描述（如"链路中断"）
+• 后置事件描述（如"链路恢复"）
+• 超时时长输入框（秒）
+内置示例规则:
+• 链路中断后60秒内未恢复 → 创建失联处置工单
+1.2.4 前端规则管理页面交互 
+新建/编辑规则表单（弹窗）：
+表单分步骤展示:
+步骤1: 基础信息
+• 规则名称（必填）
+• 规则分类（下拉选择，选后显示对应的条件配置区）
+• 适用设备型号（多选下拉，空=全部）
+• 适用设备范围（可选指定设备ID）
+• 监测组件（下拉）
+步骤2: 触发条件（根据分类动态渲染）
+阈值类:
+[指标下拉] [运算符下拉] [数值输入]
+示例: [ battery.level ▼] [ < ▼] [ 20 ]
+趋势类:
+[指标下拉] 在 [时间窗口输入]秒内 [方向下拉] 超过 [变化率输入]%
+组合类:
+条件列表 (可增删行):
+[指标▼] [运算符▼] [数值] [AND/OR]
+[指标▼] [运算符▼] [数值]
+[+ 添加条件]
+步骤3: 告警输出配置
+• 严重程度（下拉: INFO/WARNING/CRITICAL/EMERGENCY）
+• 是否触发大模型诊断（开关）
+• 诊断完成后自动创建工单（开关，依赖上一项启用）
+• 工单优先级（下拉，上一开关开启时显示）
+• 冷却时间（滑块 + 数值输入，单位秒）
+步骤4: 预览确认
+• 以自然语言描述规则内容，供用户确认
+示例: "当设备电池电量低于20%且正在飞行时，触发WARNING级别告警，
+30分钟内不重复触发，自动创建HIGH优先级工单"
+• [保存并启用] [保存为草稿] [取消]
+规则测试功能：
+在规则编辑页面提供"测试规则"入口:
+• 用户选择一个历史遥测时间段
+• 系统用该时间段数据回放，检验规则是否会触发
+• 返回: 触发时间点列表 + 触发频次统计
+• 帮助用户在上线前验证规则合理性
+1.3 规则引擎运行时（后端） 
+1.3.1 工作流程 
+遥测数据写入流（每条数据进入时触发）
+↓
+[数据预处理]
+· 字段规范化（单位统一）
+· 合法性校验（超出物理范围的值丢弃）
+↓
+[规则加载]
+· 从本地缓存加载当前设备适用的启用规则集
+· 缓存TTL=5分钟，规则变更时主动清除缓存
+↓
+[规则评估]
+· 阈值规则：直接计算表达式
+· 趋势规则：从Redis读取滑动窗口数据后计算
+· 组合规则：子条件分别评估，合并逻辑
+· 时序规则：查询Redis状态机
+↓
+[冷却时间检查][定时触发]
+· Key = "phm:cool:{ruleId}:{deviceId}"，TTL = cooldownSeconds
+· 命中冷却 → 丢弃，不重复触发
+↓
+[异常事件生成]
+· 封装 AnomalyEvent 对象（含遥测快照 + 上下文信息）
+· 写入消息队列 Topic: phm.anomaly.events
+↓
+[遥测数据正常落库，规则引擎结束]
+1.3.2 AnomalyEvent 核心字段 
+AnomalyEvent {
+eventId:       
+deviceId:      
+deviceName:    
+ruleId:        
+ruleCode:      
+severity:      
+anomalyType:   
+triggerTime:   
+UUID
+设备ID
+设备名称
+命中规则ID
+规则编码
+严重程度
+异常类型描述
+触发时间
+// 触发时遥测数据快照
+telemetrySnapshot: {
+battery:     
+motors:      
+gimbal:      
+link:        
+gps:         
+}
+快照时间
+// 上下文信息（供大模型诊断）
+context: {
+currentMissionId:     
+flightDuration:       
+totalFlightHours:     
+deviceDHI:            
+}
+{ level, voltage, current, temperature, cycles }
+[{ motorId, current, rpm, temperature, vibration }]
+{ pitch, roll, yaw, vibration }
+{ rssi, snr, packetLoss, latency }
+{ satellites, hdop, altitude, speed }
+environment: { temperature, humidity, windSpeed }
+timestamp:   
+当前任务ID
+累计飞行时长(小时)
+batteryChargeCycles:  电池充放电循环次数
+recentWorkorderCount: 近30天工单数量
+recentAnomalyCount:   
+batchAvgDHI:          
+本次飞行时长(秒)
+近7天同类异常次数
+当前设备健康评分
+同批次设备平均健康评分
+// 规则输出配置（从规则定义复制过来，避免运行时再查）
+needLLMDiagnosis:    
+是否需要大模型诊断
+autoCreateWorkorder: 是否自动创建工单
+workorderPriority:   
+工单优先级
+}
+1.4 大模型诊断服务（后端） 
+1.4.1 工作流程 
+消费 AnomalyEvent（消息队列）
+↓
+[去重检查]
+· Redis Key = "phm:diag:dedup:{deviceId}:{ruleCode}"，TTL=4小时
+· 命中 → 跳过大模型调用（4小时内同设备同规则只诊断一次）
+· 未命中 → 继续，设置Key
+↓
+[设备档案增强]
+· 从数据库补充: 设备完整信息、近30天工单、近7天告警历史
+· 同批次设备DHI对比数据
+↓
+[构建提示词]【陈越提供】
+· 系统角色定义 + 设备信息 + 遥测快照 + 历史记录 + 输出格式要求
+↓
+[调用 DeepSeek API]
+· 模型: deepseek-chat
+· Temperature: 0.2（降低随机性，提高诊断一致性）
+· MaxTokens: 2000
+· 超时: 30秒
+↓
+[解析响应]
+· JSON格式解析诊断结论
+· 格式错误 → 标记诊断状态 PARSE_FAILED，存储原始响应，通知人工审核
+↓
+[持久化诊断报告]
+· 写入 phm_diagnosis_report 表
+↓
+[工单生成]（仅当 autoCreateWorkorder=true 且 confidence>=60 时）
+· 调用工单管理模块接口
+· 传入: 标题 + 设备ID + 诊断报告ID + 工单类型 + 优先级
+↓
+[通知推送]
+· WebSocket推送前端: 新诊断报告 + 工单ID
+· CRITICAL/EMERGENCY级别: 额外发送短信/企业微信告警
+1.4.2 提示词结构设计 
+系统提示词（System Prompt）固定部分：
+以下提示词仅供参考，以陈越提供版本为准：
+你是专业的无人机设备健康管理专家。你的职责是基于设备遥测数据、
+历史维修记录，给出准确的故障诊断和维护建议。
+输出必须是合法的JSON对象，不包含任何Markdown格式或额外文字，
+严格遵守以下结构：
+{
+"rootCause":         
+"causeCategory":     
+"urgency":           
+"riskAssessment":    
+"根本原因（1-2句话）",
+"枚举: 
+WEAR/OVERUSE/ENVIRONMENT/DEFECT/CALIBRATION/FIRMWARE/UNKNOWN",
+"confidence":        
+"诊断置信度 0-100整数",
+"枚举: IMMEDIATE/THIS_WEEK/THIS_MONTH/ROUTINE",
+"继续使用的风险（1-2句话）",
+"recommendations": [
+{
+"action":       
+"actionType":   
+"component":    
+"priority":     
+"detail":       
+}
+"维护动作描述",
+"涉及部件",
+"枚举: CHECK/REPLACE/CALIBRATE/UPDATE/ADJUST",
+"HIGH/MEDIUM/LOW",
+"详细操作说明"
+],
+"preventiveMeasures": "预防措施建议",
+"estimatedDowntime":  "预计停机时长（小时，整数）",
+"createWorkorder":    
+true或false,
+"workorderTitle":     
+"workorderType":      
+}
+"工单标题（createWorkorder为true时必填）",
+"REPAIR/CHECK/CALIBRATE（createWorkorder为true时必填）"
+用户提示词（User Prompt）动态部分（模板变量替换后发送）：
+## 设备信息
+设备: {{deviceName}} | 型号: {{deviceModel}} | 累计飞行: {{totalFlightHours}}h
+电池循环: {{batteryChargeCycles}}次 | 上次维护: {{lastMaintenanceDate}}
+## 当前异常
+规则触发: {{ruleName}} | 严重程度: {{severity}}
+触发时间: {{triggerTime}} | 当前任务已飞行: {{flightDuration}}分钟
+## 遥测数据快照
+电池: 电量{{battery.level}}%, 电压{{battery.voltage}}V, 电流{{battery.current}}A, 温
+度{{battery.temperature}}℃
+电机: {{motorDataSummary}}
+链路: RSSI {{link.rssi}}dBm, 丢包率{{link.packetLoss}}%
+GPS: {{gps.satellites}}颗卫星
+## 近期历史
+近30天工单: {{recentWorkorderCount}}个（{{recentWorkorderSummary}}）
+近7天同类告警: {{recentAnomalyCount}}次
+## 同批次设备对比
+本机DHI: {{deviceDHI}} | 同批次平均: {{batchAvgDHI}} | 本机在同批次排名: 第
+{{rankInBatch}}位/共{{batchTotal}}台
+1.4.3 诊断报告数据模型 
+PHM诊断报告 {
+reportId:          
+anomalyEventId:    
+deviceId:          
+报告唯一ID
+关联异常事件ID
+设备ID
+// 大模型输出解析后字段
+rootCause:         
+根本原因
+causeCategory:     
+confidence:        
+urgency:           
+riskAssessment:    
+recommendations:   
+原因分类
+诊断置信度 (0-100)
+紧急程度
+风险评估
+建议列表 (JSON数组存储)
+preventiveMeasures: 预防措施
+estimatedDowntime: 预计停机时长(小时)
+// 工单关联
+workorderCreated:  是否已创建工单
+workorderId:       
+关联工单ID
+// 处理状态
+status:            
+confirmedBy:       
+confirmedTime:     
+// 大模型调用元信息
+modelName:         
+promptTokens:      
+确认人
+确认时间
+PENDING/CONFIRMED/DISMISSED
+模型名称
+输入Token数
+completionTokens:  输出Token数
+latencyMs:         
+接口耗时(毫秒)
+rawResponse:       
+createTime:        
+}
+原始响应（TEXT存储，用于排查解析问题）
+创建时间
+1.5 工单自动生成 
+诊断完成后，系统自动调用工单管理模块创建工单，无需人工干预：
+以下工单参数仅供参考，以工单模块实际字段为准：
+工单创建参数:
+title:          
+type:           
+priority:       
+...）
+deviceId:       
+description:    
+从大模型输出的 workorderTitle 字段取值
+从大模型输出的 workorderType 字段取值
+优先级取以下两者较高值:
+· AnomalyEvent 中 output.workorderPriority（规则配置的）
+· 大模型 urgency 映射值（IMMEDIATE→URGENT, THIS_WEEK→HIGH, 
+告警设备ID
+拼接: "[PHM自动诊断] " + rootCause + "\n\n风险评估: " + 
+riskAssessment
+relatedReportId:诊断报告ID
+source:         
+assignee:       
+"PHM_AUTO"（标记为PHM自动创建，区别于人工创建）
+按工单管理模块的自动分配规则（不指定，由工单系统分配）
+工单创建条件:
+· autoCreateWorkorder = true（规则配置的）
+· confidence >= 60（大模型诊断置信度达标）
+· 若 confidence < 60，则不创建工单，在诊断报告中标注
+"诊断置信度不足，建议人工复核后手动创建工单"
+1.6 PHM相关接口 
+接口方法路径描述
+规则列表GET /api/phm/rules
+支持分类/状
+态/组件筛
+选，分页
+规则详情GET /api/phm/rules/{ruleId}
+含触发历史统
+计
+创建规则POST /api/phm/rules前端表单提交
+更新规则PUT /api/phm/rules/{ruleId}
+版本号自动自
+增
+启用/禁用规
+则PATCH /api/phm/rules/{ruleId}/status
+即时生效，清
+除缓存
+删除规则DELETE /api/phm/rules/{ruleId}
+有历史告警的
+规则仅可禁用
+测试规则POST /api/phm/rules/test
+用历史遥测数
+据验证规则
+可用遥测字段
+列表GET /api/phm/metrics
+供前端规则编
+辑器使用
+诊断报告列表GET /api/phm/diagnosis/reports
+按设备/时间/
+状态筛选
+诊断报告详情GET /api/phm/diagnosis/reports/{id}
+含完整诊断和
+工单关联
+确认/忽略报
+告PATCH /api/phm/diagnosis/reports/{id}/status 
+设备健康趋势GET /api/phm/devices/{id}/health-trend DHI历史曲线
+来源模块获取数据用途
+设备管理设备型号、批次、购入时间构建大模型诊断上下文
+飞行记录累计飞行时长、近期飞行强度评估使用强度
+工单管理近30天维修记录历史故障参考
+遥测数据流实时传感器数据规则引擎评估输入
+1.7 与其他模块的交互 
+输入依赖：
+输出能力：
+目标模块
+工单管理
+AI调度
+提供能力
+诊断完成后自动创建工单，关联 reportId
+提供设备DHI评分，低健康度设备降低调度权重
+首页仪表板
+报告系统
+健康/预警/待维护设备数统计
+月度设备健康报告的数据来源

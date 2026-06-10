@@ -1,0 +1,92 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "submit_diagnosis",
+      "description": "你正在完成一项无人机故障诊断任务。请调用此工具提交你的最终诊断结论。\n\n使用时机：当你完成以下4步分析流程后，调用此工具：\n1. [基线对比] 将当前遥测数据与正常预期值对比，识别明显的偏离项\n2. [标准校验] 对照官方诊断标准进行硬性阈值校验\n3. [多维关联] 结合历史告警频次和DHI排名，判断是单次突发还是退化性过程\n4. [排除法判定] 在 diagnosticReasoning 中显式说明是否排除了环境干扰（ENVIRONMENT）和制造缺陷（DEFECT）的可能性，并给出排除理由\n\n重要约束：\n- 禁止在工具外部以纯文本形式输出诊断结论，本工具是你唯一的输出途径\n- 如果数据不足以支撑确定结论，请将 causeCategory 设为 \"UNKNOWN\"，confidence 降至 60 以下，并在 rootCause 中说明「数据不足以确定根因，建议人工介入复核」",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "diagnosticReasoning": {
+            "type": "string",
+            "description": "【必填】诊断推理的完整推导过程（Chain of Thought）。必须按顺序包含4个步骤：\n1. 基线对比 — 指出哪些遥测值偏离了正常范围\n2. 标准校验 — 引用官方诊断标准的哪条规则，该规则的条件是否满足\n3. 多维关联 — 结合飞行时长、近期告警频次和DHI排名，判断故障是突发还是退化\n4. 排除法 — 明确排除哪些干扰因素（如环境温度、制造缺陷等），并给出排除理由\n最后给出结论总结。"
+          },
+          "rootCause": {
+            "type": "string",
+            "description": "根本原因分析（1-2句话）。当数据不足时，请明确说明「数据不足以确定根因，建议人工介入复核」，不要猜测。"
+          },
+          "causeCategory": {
+            "type": "string",
+            "enum": ["WEAR", "OVERUSE", "ENVIRONMENT", "DEFECT", "CALIBRATION", "FIRMWARE", "UNKNOWN"],
+            "description": "故障原因分类。各分类说明：\n- WEAR: 正常使用导致的老化或磨损（如电池循环次数高、轴承自然磨损）\n- OVERUSE: 超出设计工况的过度使用（如超载、超时飞行）\n- ENVIRONMENT: 环境因素导致（如低温、高温、电磁干扰、多路径效应）\n- DEFECT: 制造缺陷或装配质量问题（通常出现在新设备或新部件上）\n- CALIBRATION: 传感器或执行机构需要重新校准\n- FIRMWARE: 固件异常或版本不兼容（如EKF发散、飞控参数异常）\n- UNKNOWN: 数据不足无法确定，需人工介入"
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "诊断置信度，0-100 整数。参考分级：\n- 85-100: 多个独立传感器交叉印证，数据充分，结论确定\n- 60-84: 数值达到阈值，但存在环境干扰因素或历史模式不典型\n- 0-59: 单次瞬时告警、数据不足、或上下文缺失，建议人工复核"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": ["IMMEDIATE", "THIS_WEEK", "THIS_MONTH", "ROUTINE"],
+            "description": "处理紧急程度。选择依据：\n- IMMEDIATE: 直接威胁飞行安全（如电芯缺陷、结构破损），需立即停飞处理\n- THIS_WEEK: 有明确退化趋势且持续恶化（如轴承磨损），本周内安排维护\n- THIS_MONTH: 渐进性退化（如电池自然老化），本月内计划更换即可\n- ROUTINE: 不影响飞行安全，可纳入例行维护计划"
+          },
+          "riskAssessment": {
+            "type": "string",
+            "description": "继续使用该设备的风险评估（1-2句话）。从飞行安全角度说明如果不处理会有什么后果。"
+          },
+          "recommendations": {
+            "type": "array",
+            "description": "具体的维护建议列表（至少1条）。按优先级从高到低排列。每条建议需包含完整的操作说明，让维护人员可以据此直接执行。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": { "type": "string", "description": "具体的维护动作描述，如「更换M2电机轴承」" },
+                "actionType": {
+                  "type": "string",
+                  "enum": ["CHECK", "REPLACE", "CALIBRATE", "UPDATE", "ADJUST"],
+                  "description": "动作类型：CHECK=检查/检测, REPLACE=更换部件, CALIBRATE=校准, UPDATE=固件/软件升级, ADJUST=调整参数"
+                },
+                "component": { "type": "string", "description": "涉及的部件名称，如「电池」「M2电机」「IMU模块」" },
+                "priority": {
+                  "type": "string",
+                  "enum": ["HIGH", "MEDIUM", "LOW"],
+                  "description": "该建议的优先级：HIGH=必须执行否则有安全风险, MEDIUM=建议执行以恢复性能, LOW=可选优化项"
+                },
+                "detail": { "type": "string", "description": "详细操作说明，包括检查方法、更换步骤、注意事项等" }
+              },
+              "required": ["action", "actionType", "component", "priority", "detail"]
+            }
+          },
+          "preventiveMeasures": {
+            "type": "string",
+            "description": "预防措施建议。说明如何避免同类问题在将来再次发生（如调整检查周期、修改飞行参数、更新维护计划等）。如无法给出具体建议，填「暂无」。"
+          },
+          "estimatedDowntime": {
+            "type": "integer",
+            "description": "预计停机时长（小时，整数）。包括诊断、维修、测试的总时间。如无法估计，填 0。"
+          },
+          "createWorkorder": {
+            "type": "boolean",
+            "description": "是否建议立即创建工单。true=建议创建工单，false=暂不需要。注意：当设为 true 时，必须同时填写 workorderTitle 和 workorderType。"
+          },
+          "workorderTitle": {
+            "type": "string",
+            "description": "工单标题。仅当 createWorkorder 为 true 时需要填写。格式建议：「[设备名称]-[故障简述]」，如「东部巡检机-003-电池更换」。"
+          },
+          "workorderType": {
+            "type": "string",
+            "enum": ["REPAIR", "CHECK", "CALIBRATE"],
+            "description": "工单类型。仅当 createWorkorder 为 true 时需要填写。REPAIR=维修更换, CHECK=检查检测, CALIBRATE=校准调试。"
+          }
+        },
+        "required": [
+          "diagnosticReasoning",
+          "rootCause", "causeCategory", "confidence", "urgency",
+          "riskAssessment", "recommendations", "preventiveMeasures",
+          "estimatedDowntime", "createWorkorder"
+        ]
+      }
+    }
+  }
+]

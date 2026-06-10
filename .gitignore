@@ -1,0 +1,29 @@
+# ===== 敏感配置（API Key 等永远不入库）=====
+config/.env
+
+# ===== Python 虚拟环境 =====
+llm_env/
+
+# ===== Python 编译缓存 =====
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# ===== 测试/运行产物 =====
+out/
+
+# ===== 大型遗留文件 =====
+example/dev7.pdf
+
+# ===== IDE / 编辑器 =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ===== Claude Code =====
+.claude/
